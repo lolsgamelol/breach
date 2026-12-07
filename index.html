@@ -41,7 +41,7 @@
     <div class="how">
       <b>How it plays</b>
       <ul>
-        <li>After the scan your room becomes an <b>open platform</b> inside a vast colony ship, wedged between stacked, infested Kowloon-style blocks. Your walls drop to a <b>knee-high rail</b>. That rail is where your real walls are, so don't step over it.</li>
+        <li>After the scan your room becomes an <b>open platform</b> inside a vast colony ship, wedged between stacked, infested Kowloon-style blocks. You still see your real floor, your furniture and the bottom 30 cm of your walls; everything above that line is the colony. The cyan line marks where your real walls are.</li>
         <li>The towers around you crack, glow and <b>burst open</b>. Listen: the rumble comes from where the next one is.</li>
         <li>Clear a wave and the platform <b>lifts you to the next sector</b>: docks, night market, tenements, clinic row, the nest.</li>
         <li><b>Trigger</b> (or pinch) fires the blaster in each hand. Your health and score sit on your left wrist.</li>
@@ -91,6 +91,7 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.setClearColor(0x000000, 0);
 renderer.xr.enabled = true;
+renderer.localClippingEnabled = true;
 renderer.xr.setReferenceSpaceType('local-floor');
 document.body.appendChild(renderer.domElement);
 
@@ -567,7 +568,8 @@ function clampInside(p, m = 0) {
   for (let k = 0; k < 2; k++) for (const e of hull) { const d = (p.x - e.a.x) * e.n.x + (p.z - e.a.z) * e.n.z; if (d < m) { p.x += e.n.x * (m - d); p.z += e.n.z * (m - d); } }
 }
 function squarePts(cx, cz, h) { return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, z]) => new THREE.Vector3(cx + x * h, 0, cz + z * h)); }
-function setupPlatform(pts) {
+function setupPlatform(pts, opt = {}) {
+  const PT = !!opt.passthrough;
   const hp = convexHull(pts);
   const c = hp.reduce((a, p) => a.add(p), new THREE.Vector3()).divideScalar(hp.length);
   const R = Math.max(...hp.map(p => Math.hypot(p.x - c.x, p.z - c.z)));
@@ -577,11 +579,19 @@ function setupPlatform(pts) {
   // deck
   const sh = new THREE.Shape(); hp.forEach((p, i) => i ? sh.lineTo(p.x, -p.z) : sh.moveTo(p.x, -p.z));
   const dg = new THREE.ShapeGeometry(sh).rotateX(-Math.PI / 2); const duv = dg.attributes.uv; for (let k = 0; k < duv.count; k++) duv.setXY(k, duv.getX(k) / 1.0, duv.getY(k) / 1.0);
-  const deck = new THREE.Mesh(dg, new THREE.MeshLambertMaterial({ map: deckTex, alphaTest: .5, side: THREE.DoubleSide })); deck.position.y = .001; pg.add(deck);
+  if (PT) {
+    // the real floor shows through: draw it as a see-through hole in the game world
+    let fg = dg;
+    if (opt.floorPoly && opt.floorPoly.length > 2) { const fs = new THREE.Shape(); opt.floorPoly.forEach((p, i) => i ? fs.lineTo(p.x, -p.z) : fs.moveTo(p.x, -p.z)); fg = new THREE.ShapeGeometry(fs).rotateX(-Math.PI / 2); }
+    const floorHole = new THREE.Mesh(fg, occluderMat); floorHole.position.y = .005; floorHole.renderOrder = -10; pg.add(floorHole);
+    const deckOut = new THREE.Mesh(dg.clone(), occluderMat); deckOut.position.y = -.003; deckOut.renderOrder = -10; pg.add(deckOut);
+  } else {
+    const deck = new THREE.Mesh(dg, new THREE.MeshLambertMaterial({ map: deckTex, alphaTest: .5, side: THREE.DoubleSide })); deck.position.y = .001; pg.add(deck);
+  }
   const metal = new THREE.MeshLambertMaterial({ color: 0x2c3138 }), led = new THREE.MeshBasicMaterial({ color: 0x33e1ff });
   const hzMat = new THREE.MeshBasicMaterial({ map: hazardTex, color: 0xbbbbbb });
   const thrusters = [];
-  for (const e of hull) {
+  for (const e of (PT ? [] : hull)) {
     const L = e.a.distanceTo(e.b), mid = e.a.clone().add(e.b).multiplyScalar(.5), rotY = -Math.atan2(e.t.z, e.t.x);
     const wall = new THREE.Mesh(new THREE.BoxGeometry(L, .3, .12), metal); wall.position.copy(mid).addScaledVector(e.n, .06).setY(.15); wall.rotation.y = rotY; pg.add(wall);
     const tg = new THREE.PlaneGeometry(L, .12).rotateX(-Math.PI / 2); const tuv = tg.attributes.uv; for (let k = 0; k < tuv.count; k++) tuv.setX(k, tuv.getX(k) * L / .5);
@@ -594,7 +604,18 @@ function setupPlatform(pts) {
     const tp = p.clone().lerp(c, .12); const pod = new THREE.Mesh(new THREE.CylinderGeometry(.22, .3, .5, 10), metal); pod.position.copy(tp).setY(-.55); pg.add(pod);
     const fl = glowSprite(0x6ad8ff, .7, .8); fl.position.copy(tp).setY(-.95); pg.add(fl); thrusters.push(fl);
   }
-  platform = { c, R, g: pg, thrusters };
+  if (PT) {
+    // real walls stay visible up to 30 cm; a cyan line marks the cut
+    const segs = opt.walls && opt.walls.length ? opt.walls : hull.map(e => ({ a: e.a, b: e.b }));
+    const led = new THREE.MeshBasicMaterial({ color: 0x33e1ff });
+    for (const w of segs) {
+      const L = w.a.distanceTo(w.b), mid = w.a.clone().add(w.b).multiplyScalar(.5), t = _v1.subVectors(w.b, w.a).normalize(), rotY = -Math.atan2(t.z, t.x);
+      const n = new THREE.Vector3(-t.z, 0, t.x); if (n.dot(_v2.subVectors(c, mid)) < 0) n.negate();
+      const hole = new THREE.Mesh(new THREE.PlaneGeometry(L + .1, PT_WALL), occluderMat); hole.position.copy(mid).addScaledVector(n, .01).setY(PT_WALL / 2); hole.rotation.y = rotY; hole.renderOrder = -10; pg.add(hole);
+      const line = new THREE.Mesh(new THREE.BoxGeometry(L, .012, .012), led); line.position.copy(mid).addScaledVector(n, .02).setY(PT_WALL); line.rotation.y = rotY; pg.add(line);
+    }
+  }
+  platform = { c, R, g: pg, thrusters, PT };
   sky = new THREE.Mesh(new THREE.SphereGeometry(200, 24, 16), new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false, depthWrite: false }));
   sky.position.copy(c); scene.add(sky); roomExtras.push(sky);
   world = new THREE.Group(); world.position.set(c.x, 0, c.z); scene.add(world);
@@ -648,8 +669,47 @@ function addFurnitureOccluder(pts, h) {
   const m = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: h, bevelEnabled: false }), occluderMat);
   m.rotation.x = -Math.PI / 2; m.renderOrder = -10; scene.add(m); roomExtras.push(m);
 }
+const PT_WALL = .3;
+let realWalls = [], realCeil = 2.4;
+const seenMeshes = new Set();
+const clipLowMat = new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide, clippingPlanes: [new THREE.Plane(new THREE.Vector3(0, -1, 0), PT_WALL)] });
+const SKIP_LABELS = ['wall', 'floor', 'ceiling', 'door frame', 'window frame', 'wall art', 'door', 'window'];
+function addOccluderGeo(geo, mat = occluderMat) { const m = new THREE.Mesh(geo, mat); m.renderOrder = -10; scene.add(m); roomExtras.push(m); }
+function segDistXZ(x, z, w) {
+  const ax = w.a.x, az = w.a.z, bx = w.b.x - ax, bz = w.b.z - az, l2 = bx * bx + bz * bz;
+  let t = l2 ? ((x - ax) * bx + (z - az) * bz) / l2 : 0; t = Math.max(0, Math.min(1, t));
+  return Math.hypot(x - (ax + bx * t), z - (az + bz * t));
+}
+// split the room's scanned mesh: objects stay real at full height, walls only up to 30 cm
+function splitGlobalMesh(geo) {
+  const g = geo.index ? geo.toNonIndexed() : geo, P = g.attributes.position.array, obj = [], low = [];
+  for (let i = 0; i < P.length; i += 9) {
+    const cx = (P[i] + P[i + 3] + P[i + 6]) / 3, cy = (P[i + 1] + P[i + 4] + P[i + 7]) / 3, cz = (P[i + 2] + P[i + 5] + P[i + 8]) / 3;
+    if (cy > realCeil - .25) continue;
+    let d = 1e9; for (const w of realWalls) d = Math.min(d, segDistXZ(cx, cz, w));
+    const dst = (d > .15 && cy > PT_WALL) ? obj : low;
+    for (let k = 0; k < 9; k++) dst.push(P[i + k]);
+  }
+  const mk = a => { const b = new THREE.BufferGeometry(); b.setAttribute('position', new THREE.Float32BufferAttribute(a, 3)); return b; };
+  if (obj.length) addOccluderGeo(mk(obj)); if (low.length) addOccluderGeo(mk(low), clipLowMat);
+  return obj.length / 9;
+}
+function processMeshes(frame, ref) {
+  const meshes = frame.detectedMeshes; if (!meshes) return;
+  for (const mesh of meshes) {
+    const key = mesh.lastChangedTime + '|' + (mesh.semanticLabel || ''); if (seenMeshes.has(mesh) && mesh._k === key) continue;
+    const pose = frame.getPose(mesh.meshSpace, ref); if (!pose) continue;
+    seenMeshes.add(mesh); mesh._k = key;
+    const label = (mesh.semanticLabel || '').toLowerCase();
+    if (SKIP_LABELS.includes(label)) continue;
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(mesh.vertices), 3));
+    if (mesh.indices) geo.setIndex(new THREE.BufferAttribute(new Uint32Array(mesh.indices), 1));
+    geo.applyMatrix4(new THREE.Matrix4().fromArray(pose.transform.matrix));
+    if (label.includes('global')) splitGlobalMesh(geo); else addOccluderGeo(geo);
+  }
+}
 function buildRoomFromPlanes(frame, ref) {
-  const pts = [], furniture = []; let nWalls = 0;
+  const pts = [], furniture = [], segs = []; let nWalls = 0, floorPoly = null, floorArea = 0;
   for (const plane of frame.detectedPlanes) {
     const pose = frame.getPose(plane.planeSpace, ref); if (!pose) continue;
     const m = new THREE.Matrix4().fromArray(pose.transform.matrix);
@@ -663,11 +723,17 @@ function buildRoomFromPlanes(frame, ref) {
       const n = pn.clone(); n.y = 0; n.normalize(); const right = new THREE.Vector3().crossVectors(UP, n);
       let u0 = 1e9, u1 = -1e9; for (const p of poly) { const u = _v2.subVectors(p, center).dot(right); u0 = Math.min(u0, u); u1 = Math.max(u1, u); }
       if (u1 - u0 < .6) continue;
-      pts.push(center.clone().addScaledVector(right, u0).setY(0), center.clone().addScaledVector(right, u1).setY(0)); nWalls++;
-    } else if (pn.y > .7 && center.y > .15 && center.y < 1.6 && label !== 'floor') furniture.push({ pts: poly, h: center.y });
+      const a = center.clone().addScaledVector(right, u0).setY(0), b = center.clone().addScaledVector(right, u1).setY(0);
+      pts.push(a, b); segs.push({ a, b }); nWalls++;
+    } else if (pn.y > .7 && (label === 'floor' || center.y < .12)) {
+      let ar = 0; for (let k = 0; k < poly.length; k++) { const p0 = poly[k], p1 = poly[(k + 1) % poly.length]; ar += p0.x * p1.z - p1.x * p0.z; }
+      if (Math.abs(ar) > floorArea) { floorArea = Math.abs(ar); floorPoly = poly; }
+    } else if (label === 'ceiling' || (pn.y < -.7 && center.y > 1.8)) { realCeil = center.y; }
+    else if (pn.y > .7 && center.y > .15 && center.y < 1.6 && label !== 'floor') furniture.push({ pts: poly, h: center.y });
   }
   if (nWalls < 2 || pts.length < 3) return 0;
-  setupPlatform(pts);
+  realWalls = segs;
+  setupPlatform(pts, { passthrough: true, walls: segs, floorPoly });
   for (const f of furniture) addFurnitureOccluder(f.pts, f.h);
   return nWalls;
 }
@@ -1542,6 +1608,7 @@ function teardown() {
   for (const s of scanOverlays) s.w.group.remove(s.m); scanOverlays = [];
   for (const p of popups) scene.remove(p.s); popups.length = 0;
   for (const k of [...stations.keys()]) disposeStation(k);
+  seenMeshes.clear(); realWalls = []; realCeil = 2.4;
   if (world) scene.remove(world); world = null; platform = null; sky = null; travel = null; hull = []; scene.fog = null;
   state = 'idle'; msg.m.visible = false; msgT = 0; stopHum();
 }
@@ -1558,7 +1625,7 @@ if (navigator.xr && navigator.xr.isSessionSupported) {
 btnXR.addEventListener('click', async () => {
   initAudio();
   try {
-    const session = await navigator.xr.requestSession('immersive-ar', { requiredFeatures: ['local-floor'], optionalFeatures: ['plane-detection', 'hand-tracking'] });
+    const session = await navigator.xr.requestSession('immersive-ar', { requiredFeatures: ['local-floor'], optionalFeatures: ['plane-detection', 'mesh-detection', 'hand-tracking'] });
     mode = 'xr'; scene.background = null; menu.style.display = 'none';
     renderer.xr.setFoveation(1);
     await renderer.xr.setSession(session);
@@ -1578,8 +1645,16 @@ document.getElementById('btnPreview').addEventListener('click', () => {
   initAudio(); mode = 'preview'; menu.style.display = 'none';
   scene.background = null;
   camera.position.set(0, 1.6, 0); pv.yaw = 0; pv.pitch = 0; camera.getWorldPosition(headPos);
-  setupPlatform(squarePts(0, 0, 2.4));
-  // a bit of furniture so it reads as a room
+  if (/[?&]pt\b/.test(location.search)) {
+    // stand-in for the headset: the page background plays the part of your real room
+    document.body.style.background = 'repeating-linear-gradient(45deg,#6b8a6b 0 40px,#7c9b7c 40px 80px)';
+    const sq = squarePts(0, 0, 2.4); realWalls = sq.map((a, i) => ({ a, b: sq[(i + 1) % 4] }));
+    setupPlatform(sq, { passthrough: true, walls: realWalls });
+    addFurnitureOccluder(squarePts(1.3, -1.4, .45), .75);
+    const parts = [new THREE.BoxGeometry(1.4, .9, .7).translate(-1.2, .45, -1.2), new THREE.PlaneGeometry(4.8, 2.4).translate(0, 1.2, 2.4), new THREE.BoxGeometry(.6, 1.8, .4).translate(2.0, .9, 1.5)];
+    const P = []; for (const g of parts) { const n = g.toNonIndexed(); P.push(...n.attributes.position.array); }
+    const gg = new THREE.BufferGeometry(); gg.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); splitGlobalMesh(gg);
+  } else setupPlatform(squarePts(0, 0, 2.4));
   hud.m.visible = false; pvGun.visible = true; hudEl.style.display = 'block'; crossEl.style.display = 'block';
   score = 0; hp = MAX_HP; wave = 0; hudDirty = true;
   state = 'intro'; stateT = 0; showScanOverlays(); showMessage('BREACH', `sector 1 · ${THEMES[0].name.toLowerCase()}`, 3, '#ff2d55'); startHum();
@@ -1645,11 +1720,12 @@ renderer.setAnimationLoop((t, frame) => {
     let ok = false;
     if (planes && planes.size > 0 && scanT > 1.2) ok = buildRoomFromPlanes(frame, ref);
     if (ok || scanT > 4.5) {
-      if (!ok) { setupPlatform(squarePts(headPos.x, headPos.z, 1.6)); showMessage('NO ROOM SCAN', 'small virtual platform · run Space Setup for your real room', 4, '#ffb020'); }
+      if (!ok) { setupPlatform(squarePts(headPos.x, headPos.z, 1.6), { passthrough: true }); showMessage('NO ROOM SCAN', 'small virtual platform · run Space Setup for your real room', 4, '#ffb020'); }
       else showMessage('ROOM LOCKED', `${ok} walls → your platform · sector 1`, 3, '#33e1ff');
       showScanOverlays(); state = 'intro'; stateT = 0;
     }
   }
+  if (mode === 'xr' && frame && platform) processMeshes(frame, renderer.xr.getReferenceSpace());
   if (mode !== 'menu' && !paused) update(dt);
   renderer.render(scene, camera);
 });
