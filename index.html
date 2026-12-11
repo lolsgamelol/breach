@@ -36,7 +36,7 @@
   <div class="jp">レーザー・トンネル</div>
   <p>Fight the boss at the end of the tunnel in your real room, controllers in hand!
      <b>His turn:</b> dodge with your body. <b style="color:#ff8fa8">Red walls</b>: step to the other side. <b style="color:#7ff">Cyan</b>: duck.
-     <b style="color:#9fb0ff">Blue</b>: deep squat. <b style="color:#ffd86b">Gold</b>: get down into a <b>plank / press-up</b>. Floor grids: hold that position.
+     <b style="color:#9fb0ff">Blue</b>: deep squat. <b style="color:#d9c4ff">Violet hex walls</b>: OMNI attack, nowhere to hide: <b>put both hands up</b> to raise your shield. <b style="color:#ffd86b">Gold</b>: get down into a <b>plank / press-up</b>. Floor grids: hold that position.
      Each stage brings lower lasers. Small <b style="color:#9ff">energy orbs</b> fly in from below and the sides: punch them at him.
      <b style="color:#ff8fa8">Mini hearts</b> float just above your head: <b>hop up and headbutt</b> them. Three make a whole heart.
      <b>Your turn:</b> one <b>POWER ORB</b>. Punch it hard (watch the meter); too soft and it won't move.
@@ -45,7 +45,7 @@
   <button id="btnMR" disabled>ENTER MIXED REALITY!!</button>
   <div id="mrNote" class="keys"></div>
   <button id="btnDesk" class="alt">Desktop test mode</button>
-  <div class="keys">Desktop keys: <b>Space</b> hop · hold <b>C</b>/<b>↓</b> duck · hold <b>V</b> deep squat · hold <b>X</b> plank · <b>A</b>/<b>D</b> step left/right · <b>1 2 3</b> low/mid/high punch (hold <b>Shift</b> for a weak punch) · <b>R</b> restart</div>
+  <div class="keys">Desktop keys: <b>Space</b> hop · hold <b>C</b>/<b>↓</b> duck · hold <b>V</b> deep squat · hold <b>X</b> plank · <b>A</b>/<b>D</b> step left/right · hold <b>W</b> hands up (shield) · <b>1 2 3</b> low/mid/high punch (hold <b>Shift</b> for a weak punch) · <b>R</b> restart</div>
   <p class="warn">Clear the floor in front of you (you drop forward into a plank) and use a mat. Wear the controller wrist straps, keep a safe distance from walls and furniture when punching. Stop if anything hurts.</p>
   <div class="keys">Optional audio next to this file: laser-tunnel-music.mp3, sfx-laser / hit / duck / jump / crate / boss .mp3, voice-narrator.mp3, voice-narrator-2.mp3, voice-boss1 / 2 / 3 .mp3 (without them the game uses synth sounds and the browser voice)</div>
 </div>
@@ -120,7 +120,7 @@ const S = {
   stage: 1, loop: 0, lastPh: 0,
   t: 0, speed: 3, hp: HP_MAX, score: 0, combo: 0, invuln: 0,
   jumps: 0, ducks: 0, squats: 0, planks: 0, plankTime: 0, hits: 0, crates: 0, orbHits: 0, punches: 0, endT: 0,
-  superOrbs: 0, superLeft: 0, nextType: null, sides: 0, bestPower: 0, finFails: 0, meterT: 0, hearts: 0, perfects: 0, heavies: 0, supers: 0,
+  superOrbs: 0, superLeft: 0, nextType: null, sides: 0, bestPower: 0, finFails: 0, meterT: 0, blocks: 0, chainNext: false, hearts: 0, perfects: 0, heavies: 0, supers: 0,
   heartDone: false, heartAt: 0, heartIv: 0.3, heartEmitT: 0, rushActive: false, rushGot: 0, rushPassed: 0,
   orbTotal: 0, superPending: false, superBonus: 0, hardCD: 0,
   turn: 'attack', waveLeft: 0, orbsLeft: 0, orbTimer: 0, turnT: 0, narrCool: 0,
@@ -134,7 +134,7 @@ const P = {
   sel: { left: false, right: false }, selCtrl: false, barStick: 0, leanLT: 0, leanRT: 0,
   hand: null, handOK: false,
   ctrl: {}, trigPrev: {},
-  lowY: 2, airT: 0, crouchT: 0, clearG: false, crouchG: false
+  lowY: 2, airT: 0, crouchT: 0, clearG: false, crouchG: false, upT: { left: 0, right: 0 }, shield: false, shieldT: 0, shieldG: false
 };
 const highY = () => S.standH * 0.75 + 0.14;   // the plain duck beam
 const tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3(), tmpC = new THREE.Vector3(), tmpD = new THREE.Vector3();
@@ -291,7 +291,7 @@ function drawHUD() {
   ctx.font = `600 24px ${BODY}`; ctx.textAlign = 'left';
   const tag = h => { const c = P.ctrl[h]; return !c || !c.ok ? '--' : (c.isHand ? 'HAND' : 'CTRL'); };
   ctx.fillStyle = '#bfeaff';
-  ctx.fillText(`L ${tag('left')}  R ${tag('right')}`, 36, 270);
+  ctx.fillText(`L ${tag('left')}  R ${tag('right')}${P.shieldG ? '  SHIELD' : ''}`, 36, 270);
   ctx.fillStyle = '#fff'; ctx.fillText(`orbs ${S.orbHits}  best punch ${Math.round(S.bestPower * 100)}%  mini hearts ${S.hearts}`, 380, 270);
   const hint = { cutin: 'GET READY!', attack: S.rushActive ? 'HOP UP!' : 'DODGE & PUNCH!', player: fin.on ? 'FINISH HIM!' : 'POWER PUNCH!' }[S.turn];
   if (hint && S.combo <= 1 && S.phase === 'play') fancyText(ctx, hint, 560, 112, 46, '#fff', '#5fd4ff');
@@ -453,6 +453,21 @@ function updateBoss(dt) {
   else if (S.phase === 'intro') { bossMat.opacity = Math.min(1, (S.introLen - S.introT) / 1.2); }
   if (boss.dirty) drawBossBar();
 }
+/* ------------------------------------------------------------------ your shield (hands up) */
+const hexShieldTex = makeHexTex(); hexShieldTex.repeat.set(2.0, 1.3);
+const shieldMat = new THREE.MeshBasicMaterial({ color: 0xc9a0ff, map: hexShieldTex, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
+const shieldMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.75, 0.48), shieldMat);   // small and faint so you can still see what's coming
+shieldMesh.renderOrder = 25; shieldMesh.visible = false; world.add(shieldMesh);
+let shieldFlash = 0;
+function updateShield(dt) {
+  const show = (S.phase === 'play' || S.phase === 'intro') && P.shieldG;
+  shieldFlash = Math.max(0, shieldFlash - dt * 2.5);
+  const target = (show ? 0.13 : 0) + shieldFlash * 0.6;
+  shieldMat.opacity += (target - shieldMat.opacity) * Math.min(1, dt * 14);
+  shieldMesh.visible = shieldMat.opacity > 0.01;
+  shieldMesh.position.set(P.headL.x, P.headL.y + 0.12, P.headL.z - 0.5);   // where your raised hands are
+  shieldMesh.scale.setScalar(1 + shieldFlash * 0.12);
+}
 /* ------------------------------------------------------------------ anime cut-ins: the boss's clip plays before each attack */
 const CUT_SHORT = 2.6;                       // seconds of the clip shown before each wave (the full clip plays at the stage intro)
 const cut = { vids: [], tex: [], on: false, t: 0, dur: 0, ready: false };
@@ -558,7 +573,7 @@ let guideTier = 'H';
 function placeGuideLines() {
   // the duck line shows the height of the NEXT beam you have to get under (duck, deep squat or plank)
   let best = -99; guideTier = 'H';
-  for (const L of lasers) if (!L.done && !LT[L.type].side && L.z > best) { best = L.z; guideTier = L.type; }
+  for (const L of lasers) if (!L.done && !LT[L.type].side && !LT[L.type].omni && L.z > best) { best = L.z; guideTier = L.type; }
   const thr = thrOf(guideTier), tier = LT[guideTier].tier;
   gHeadLine.position.set(0, thr, 0); gHeadLine.material.color.setHex(LT[guideTier].col);
   for (const k in lblDuck) { lblDuck[k].visible = k === tier; lblDuck[k].position.set(-1.45, thr - 0.18, 0); }
@@ -624,6 +639,7 @@ const lasers = [];
 const LT = {
   SL: { col: 0xff2d55, txt: 'STEP RIGHT ▶▶',   tc: '#ffa3ad', side: -1 },
   SR: { col: 0xff2d55, txt: '◀◀ STEP LEFT',    tc: '#ffa3ad', side: 1 },
+  O:  { col: 0xb48cff, txt: '▲ HANDS UP! ▲',   tc: '#d9c4ff', omni: true },
   H:  { col: 0x22e6ff, txt: '▼ DUCK!',         tc: '#bfeaff',    f: 0.75, tier: 'H' },
   S:  { col: 0x4d6bff, txt: '▼▼ DEEP SQUAT!',  tc: '#b3c2ff', f: 0.60, tier: 'S' },
   P:  { col: 0xffb020, txt: '▼▼▼ PLANK!!',     tc: '#ffd58a', f: 0.38, tier: 'P' },
@@ -634,11 +650,47 @@ const thrOf = t => (LT[t].f || 0.75) * S.standH;
 const beamY = t => LT[t].low ? LOW_Y : thrOf(t) + 0.14;
 const isPlank = t => t === 'P' || t === 'PH';
 const isSide = t => t === 'SL' || t === 'SR';
+const isOmni = t => t === 'O';
 const gCore = new THREE.BoxGeometry(3.0, 0.05, 0.05);
 const gHalo = new THREE.BoxGeometry(3.0, 0.2, 0.2);
 const gEm = new THREE.BoxGeometry(0.16, 0.3, 0.16);
 
 const gVBar = new THREE.BoxGeometry(0.03, TH, 0.03), gVEdge = new THREE.BoxGeometry(0.06, TH, 0.06), gVHalo = new THREE.BoxGeometry(0.24, TH, 0.24);
+// hexagon pattern (tiles seamlessly) for the omni wall and your shield
+function makeHexTex() {
+  const r = 256 / 6, hh = Math.sqrt(3) * r, W = 256, H = Math.round(hh * 3);
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const x = c.getContext('2d');
+  x.strokeStyle = 'rgba(255,255,255,0.95)'; x.lineWidth = 3;
+  for (let col = -1; col <= 5; col++) for (let row = -1; row <= 4; row++) {
+    const cx = col * 1.5 * r, cy = row * hh + (col % 2 ? hh / 2 : 0);
+    x.beginPath(); for (let k = 0; k <= 6; k++) { const a = Math.PI / 3 * k; x.lineTo(cx + r * 0.92 * Math.cos(a), cy + r * 0.92 * Math.sin(a)); } x.stroke();
+  }
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+const hexWallTex = makeHexTex(); hexWallTex.repeat.set(TW / 0.9, TH / 0.9);
+const gHBar = new THREE.BoxGeometry(TW, 0.06, 0.06);
+function spawnOmniLaser(type) {           // fills the whole tunnel: only your shield stops it
+  const d = LT[type];
+  const g = new THREE.Group(); const mats = []; const geos = [];
+  const mk = (geo, opacity, col, map) => {
+    const m = new THREE.MeshBasicMaterial({ color: col, map: map || null, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide });
+    m.userData.base = opacity; mats.push(m); return new THREE.Mesh(geo, m);
+  };
+  const wg = new THREE.PlaneGeometry(TW, TH); geos.push(wg);
+  const wall = mk(wg, 0.55, d.col, hexWallTex); wall.position.set(0, TH / 2, 0); g.add(wall);
+  const glow = mk(wg, 0.12, d.col); glow.position.set(0, TH / 2, -0.02); g.add(glow);
+  for (const sx of [-1, 1]) { const e = mk(gVEdge, 1, 0xffffff); e.position.set(sx * TW / 2, TH / 2, 0); g.add(e); }
+  for (const yy of [0.03, TH]) { const e = mk(gHBar, 1, 0xffffff); e.position.set(0, yy, 0); g.add(e); }
+  const sp = labelSprite(d.txt, d.tc); sp.position.set(0, 2.35, 0.03); mats.push(sp.material); g.add(sp);
+  g.position.z = SPAWN_Z; world.add(g);
+  lasers.push({ g, mats, geos, type, len: 0.3, z: SPAWN_Z, hit: false, done: false });
+  S.lastLen = 0.3; S.lastType = type; S.lastWasHold = false;
+  boss.fireT = 0.35;
+  callout('OMNI ATTACK!! HANDS UP!!', '#d9c4ff', '#9b7dff', 1.0);
+  beep(110, 0.6, 'sawtooth', 0.1, 55);
+}
 function spawnSideLaser(type) {           // a wall of light filling one side of the tunnel, just past your centre line
   const d = LT[type], side = d.side, cx = S.cx;
   const inner = cx - side * SIDE_EDGE, outer = side * TW / 2;
@@ -662,6 +714,7 @@ function spawnSideLaser(type) {           // a wall of light filling one side of
 }
 function spawnLaser(type) {
   if (LT[type].side) return spawnSideLaser(type);
+  if (LT[type].omni) return spawnOmniLaser(type);
   const d = LT[type], hold = !!d.hold;
   const ph = bossPhase();
   const dur = isPlank(type) ? Math.min(4.5, 1.8 + 0.4 * S.stage + 0.4 * (ph - 1) + 0.3 * S.loop)
@@ -703,7 +756,7 @@ function removeLaser(L) {
 // stage 1: side walls + duck; stage 2 adds deep squats; stage 3 adds planks. NEW GAME+ has everything from the start.
 function pickType() {
   const ph = bossPhase(), lv = S.stage + 3 * S.loop;
-  const pool = [['H', 3], ['SL', 1.6], ['SR', 1.6]];
+  const pool = [['H', 3], ['SL', 1.6], ['SR', 1.6], ['O', lv >= 2 ? 1.7 : 1.3]];
   if (lv >= 2) pool.push(['S', 2]);
   if (lv >= 3) pool.push(['P', 1.6]);
   if (!S.lastWasHold && (ph >= 2 || lv >= 2)) pool.push(['HH', 0.9]);
@@ -711,6 +764,7 @@ function pickType() {
   const w = pool.map(([t, x]) => {
     if (isPlank(t) && isPlank(S.lastType)) return 0;                                // never two planks back to back
     if (isSide(t) && isSide(S.lastType)) return t === S.lastType ? x * 0.3 : x * 1.4; // side walls tend to switch sides
+    if (isOmni(t) && isOmni(S.lastType)) return x * 0.3;
     return t === S.lastType ? x * 0.4 : x;
   });
   let r = Math.random() * w.reduce((a, b) => a + b, 0);
@@ -718,14 +772,15 @@ function pickType() {
   return 'H';
 }
 // extra seconds around a laser so you have time to get into (and out of) position
-const getDownT = t => (isPlank(t) ? 1.5 : (t === 'S' ? 0.4 : (isSide(t) ? 0.35 : 0)));
-const getUpT = t => (isPlank(t) ? 1.6 : (t === 'S' ? 0.4 : (isSide(t) ? 0.2 : 0)));
+const getDownT = t => (isPlank(t) ? 1.5 : (t === 'S' ? 0.4 : (isSide(t) ? 0.35 : (isOmni(t) ? 0.3 : 0))));
+const getUpT = t => (isPlank(t) ? 1.6 : (t === 'S' ? 0.4 : (isSide(t) || isOmni(t) ? 0.2 : 0)));
 /* hurtboxes: everything comes from the headset. Low pink lasers need a jump (head rise);
    every other beam needs your head below that beam's line. z is tunnel space. */
 const nearZ = (z, L, r) => Math.abs(z - L.z) < L.len / 2 + r;
 function laserHurts(L) {
   const d = LT[L.type];
   if (d.side) { const rel = P.headL.x - L.cx; return nearZ(P.headL.z, L, 0.2) && (d.side < 0 ? rel < SIDE_SAFE : rel > -SIDE_SAFE); }
+  if (d.omni) return nearZ(P.headL.z, L, 0.2) && !P.shieldG;
   return nearZ(P.headL.z, L, 0.22) && P.lowY >= L.thr;
 }
 
@@ -1292,7 +1347,9 @@ function sampleDesk(dt) {
   const hy = P.head.y - 0.45;
   const rp = new THREE.Vector3(0.18 + deskLean, hy, -0.1);
   if (punchT >= 0) { punchT += dt; const u = punchT / punchDur; if (u >= 1) punchT = -1; else rp.lerp(punchTo, Math.sin(Math.PI * u)); }
-  P.ctrl = { left: { pos: new THREE.Vector3(-0.18 + deskLean, hy, -0.1), ok: true, isHand: false }, right: { pos: rp, ok: true, isHand: false } };
+  const lp = new THREE.Vector3(-0.18 + deskLean, hy, -0.1);
+  if (K.KeyW) { lp.set(-0.2 + deskLean, P.head.y + 0.22, -0.3); if (punchT < 0) rp.set(0.2 + deskLean, P.head.y + 0.22, -0.3); }
+  P.ctrl = { left: { pos: lp, ok: true, isHand: false }, right: { pos: rp, ok: true, isHand: false } };
   camera.position.copy(P.head);
 }
 function samplePlayer(frame, dt) {
@@ -1326,6 +1383,22 @@ function samplePlayer(frame, dt) {
   P.airT = lifted ? 0.35 : Math.max(0, P.airT - dt);
   P.crouchT = crouched ? 0.10 : Math.max(0, P.crouchT - dt);
   P.clearG = P.airT > 0; P.crouchG = P.crouchT > 0;
+  // SHIELD = both hands up, at about forehead height or higher, not far from your head.
+  // Controllers held overhead can leave the headset cameras' view: their estimated position still counts,
+  // and a hand that vanishes while up keeps counting for a moment.
+  let upN = 0;
+  for (const h of ['left', 'right']) {
+    const c = P.ctrl[h];
+    let up = false;
+    if (c && c.pos) {
+      const dxz = Math.hypot(c.pos.x - P.head.x, c.pos.z - P.head.z);
+      up = c.pos.y > P.head.y - 0.08 && dxz < 0.8;
+    }
+    P.upT[h] = up ? 0.5 : (c && c.pos ? 0 : Math.max(0, P.upT[h] - dt));
+    if (up || P.upT[h] > 0) upN++;
+  }
+  P.shield = upN === 2;
+  P.shieldT = P.shield ? 0.15 : Math.max(0, P.shieldT - dt); P.shieldG = P.shieldT > 0;
 
   // slowly re-centre standing height and centre line, so small drifts don't trigger jumps or leans
   if (S.phase === 'play' || S.phase === 'intro') {
@@ -1341,7 +1414,7 @@ function samplePlayer(frame, dt) {
 function setPhase(p) { S.phase = p; S.needMsg = true; }
 function resetRun() {
   Object.assign(S, { t: 0, stage: 1, lastPh: 0, speed: 3, hp: HP_MAX, score: 0, combo: 0, invuln: 0, jumps: 0, ducks: 0,
-    squats: 0, planks: 0, plankTime: 0, hits: 0, crates: 0, orbHits: 0, punches: 0, endT: 0, cx: 0, superOrbs: 0, superLeft: 0, nextType: null, sides: 0, bestPower: 0, finFails: 0, meterT: 0, hearts: 0, perfects: 0, heavies: 0, supers: 0, heartDone: false, rushActive: false, superPending: false, turn: 'attack', waveLeft: 0, orbsLeft: 0, turnT: 0, narrCool: 0, spawnTimer: 2, crateTimer: 4, lastLen: 0.3,
+    squats: 0, planks: 0, plankTime: 0, hits: 0, crates: 0, orbHits: 0, punches: 0, endT: 0, cx: 0, superOrbs: 0, superLeft: 0, nextType: null, sides: 0, bestPower: 0, finFails: 0, meterT: 0, blocks: 0, chainNext: false, hearts: 0, perfects: 0, heavies: 0, supers: 0, heartDone: false, rushActive: false, superPending: false, turn: 'attack', waveLeft: 0, orbsLeft: 0, turnT: 0, narrCool: 0, spawnTimer: 2, crateTimer: 4, lastLen: 0.3,
     lastType: null, lastWasHold: false, evt: '', evtT: 0 });
   clearHazards(); Music.setLevel(1);
 }
@@ -1382,12 +1455,18 @@ function cleanPass(L) {
   const hold = !!LT[L.type].hold;
   S.score += Math.round((isPlank(L.type) ? 250 : (hold ? 150 : (L.type === 'S' ? 130 : 100))) * (1 + Math.min(S.combo, 9) * 0.1));
   S.combo++;
-  if (isSide(L.type)) S.sides++;
+  if (isOmni(L.type)) {
+    S.blocks++; shieldFlash = 1; haptic(null, 0.8, 120);
+    burst(P.headL.x, P.headL.y, P.headL.z - 0.45, 26, 3);
+    beep(1400, 0.08, 'square', 0.08); beep(700, 0.25, 'triangle', 0.1, 1800);
+    if (Math.random() < 0.6) callout(pick(['BLOCKED!!', 'SHIELD UP!!', 'DEFLECTED!!']), '#d9c4ff', '#9b7dff', 0.7);
+  }
+  else if (isSide(L.type)) S.sides++;
   else if (isPlank(L.type)) S.planks++;
   else if (L.type === 'S') S.squats++;
   else S.ducks++;
   beep(660 + Math.min(S.combo, 10) * 40, 0.12, 'triangle', 0.1);
-  sfx(isSide(L.type) ? 'jump' : 'duck', 0.7);
+  if (!isOmni(L.type)) sfx(isSide(L.type) ? 'jump' : 'duck', 0.7);
   narr(N.great, 1, 0.45);
   if (S.combo > 0 && S.combo % 5 === 0) callout('COMBO x' + S.combo + '!!', '#e6f4ff', '#ff4d5e', 0.9);
 }
@@ -1409,7 +1488,7 @@ function gameOver() {
   showMsg('GAME OVER!!', [
     `Stage ${S.stage} vs ${boss.def.name}`,
     `Score ${S.score}   (best ${best})`,
-    `${S.sides} side-steps · ${S.ducks} ducks · ${S.squats} squats · ${S.planks} planks · ${S.punches} punches · best punch ${Math.round(S.bestPower * 100)}%`,
+    `${S.sides} side-steps · ${S.blocks} blocks · ${S.ducks} ducks · ${S.squats} squats · ${S.planks} planks · ${S.punches} punches · best punch ${Math.round(S.bestPower * 100)}%`,
     S.mode === 'xr' ? 'Press a trigger to go again' : 'Press R to go again'
   ], '#ff8f99');
   S.needMsg = false;
@@ -1421,7 +1500,7 @@ function victory() {
   showMsg('YOU WIN!!', [
     'ALL THREE BOSSES DEFEATED!',
     `Score ${S.score}   (best ${best})`,
-    `${S.sides} side-steps · ${S.ducks} ducks · ${S.squats} squats · ${S.planks} planks · ${S.punches} punches · best punch ${Math.round(S.bestPower * 100)}%`,
+    `${S.sides} side-steps · ${S.blocks} blocks · ${S.ducks} ducks · ${S.squats} squats · ${S.planks} planks · ${S.punches} punches · best punch ${Math.round(S.bestPower * 100)}%`,
     S.mode === 'xr' ? 'Trigger for NEW GAME+ (tougher bosses)' : 'Press R for NEW GAME+'
   ], '#e6f4ff');
   S.needMsg = false;
@@ -1437,7 +1516,7 @@ function step(dt) {
   scrollRings(dt, S.phase === 'play' ? S.speed : 1.2);
   if (flashT > 0) flashT = Math.max(0, flashT - dt * 2.2);
   flash.material.opacity = flashT * 0.5;
-  updateCallout(dt); updateParticles(dt); updateBoss(dt); updateHearts(dt); updateOrbs(dt); updateSpecial(dt); updateFinisher(dt); updateProjs(dt); updateCutin(dt);
+  updateCallout(dt); updateParticles(dt); updateBoss(dt); updateHearts(dt); updateOrbs(dt); updateSpecial(dt); updateFinisher(dt); updateProjs(dt); updateCutin(dt); updateShield(dt);
 
   switch (S.phase) {
     case 'scan': {
@@ -1529,10 +1608,15 @@ function playStep(dt) {
         S.spawnTimer = MINI_N * S.heartIv + 2.6 / S.speed + 0.6 + getDownT(S.nextType || 'H');
       } else {
         spawnLaser(S.nextType || pickType()); S.waveLeft--;
+        if (S.chainNext) { S.chainNext = false; callout('SHIELD ▶ GET DOWN!!', '#d9c4ff', '#ff9f43', 0.9); }
         const L = lasers[lasers.length - 1];
-        S.nextType = pickType();
+        const lv = S.stage + 3 * S.loop;
+        // from stage 2, an omni attack is often chained straight into a duck or deep squat: hands up, then drop
+        const chain = isOmni(L.type) && lv >= 2 && S.waveLeft > 0 && Math.random() < 0.6;
+        S.nextType = chain ? pick(lv >= 3 ? ['H', 'S', 'S'] : ['H', 'H', 'S']) : pickType();
         const gap = Math.max(2.6, 4.4 - 0.3 * (S.stage - 1) - 0.3 * (ph - 1)) + Math.random() * 1.2 + (LT[L.type].hold ? 2.5 : 0);
-        S.spawnTimer = (L.len + gap) / S.speed + getUpT(L.type) + (S.waveLeft > 0 ? getDownT(S.nextType) : 0);
+        if (chain) { S.chainNext = true; S.spawnTimer = lv >= 3 ? 0.75 : 0.95; }      // seconds between the omni and the beam that follows
+        else S.spawnTimer = (L.len + gap) / S.speed + getUpT(L.type) + (S.waveLeft > 0 ? getDownT(S.nextType) : 0);
       }
     }
     S.orbTimer -= dt;                          // small orbs to punch while you dodge
